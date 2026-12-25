@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://googgpt.github.io/atlas-journaux/sitemap.xml
