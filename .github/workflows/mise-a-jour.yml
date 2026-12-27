@@ -1,0 +1,83 @@
+# Mise à jour automatique d'Atlas Journaux, sur les serveurs de GitHub (aucun ordinateur personnel nécessaire).
+# Chaque lundi : rafraîchit les données publiques (SJR, ABDC, OpenAlex, corpus du ciblage), rejoue le nettoyage
+# et les frais relevés, contrôle le résultat, puis republie le site GitHub Pages SEULEMENT si tous les contrôles passent.
+# Code source lu sur la branche atlas-journaux du dépôt googGPT/louvre (lecture seule).
+name: Mise à jour automatique
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"        # chaque lundi à 03:17 UTC (04:17 à Paris en hiver)
+  workflow_dispatch:            # bouton « Run workflow » pour lancer à la main
+
+permissions:
+  contents: write               # nécessaire pour publier le résultat sur ce dépôt
+
+concurrency:
+  group: atlas-mise-a-jour      # jamais deux mises à jour en même temps
+  cancel-in-progress: false
+
+jobs:
+  maj:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Récupérer le site publié
+        uses: actions/checkout@v4
+        with:
+          path: pub
+
+      - name: Récupérer le programme (googGPT/louvre, branche atlas-journaux)
+        uses: actions/checkout@v4
+        with:
+          repository: googGPT/louvre
+          ref: atlas-journaux
+          path: src
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Installer les bibliothèques
+        run: pip install numpy scipy openpyxl pypdf beautifulsoup4
+
+      - name: Garder une copie des données avant la mise à jour
+        run: cp src/site/data/journaux.json "$RUNNER_TEMP/ancien.json"
+
+      - name: Mise à jour complète (update.sh, 1 à 2 h)
+        working-directory: src
+        run: bash update.sh
+
+      - name: Contrôles avant publication
+        working-directory: src
+        run: |
+          python3 - "$RUNNER_TEMP/ancien.json" site/data/journaux.json <<'PY'
+          # Refuse la publication si le nombre de revues bouge de plus de 3 %, si un classement change, ou si un NaN apparaît.
+          import json, sys
+          a = json.load(open(sys.argv[1]))["J"]; b_txt = open(sys.argv[2]).read(); b = json.loads(b_txt)["J"]
+          assert "NaN" not in b_txt, "NaN dans journaux.json"
+          assert abs(len(b) - len(a)) <= 0.03 * len(a), f"nombre de revues : {len(a)} -> {len(b)}"
+          for k in ("fn", "ajg", "abdc", "ft"):
+              na, nb = sum(1 for j in a if j.get(k)), sum(1 for j in b if j.get(k))
+              assert na == nb, f"classement {k} : {na} -> {nb} revues (nouvelle édition ? à vérifier à la main)"
+          print("Contrôles des données : OK,", len(a), "->", len(b), "revues")
+          PY
+          for f in site/data/guides.json site/data/appels.json site/data/corpus.json; do python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f"; done
+          out=$(node validation/rang_vraie_revue.js site/index.html site/data validation/test_100_articles_2026.json | tail -1)
+          echo "$out"
+          t=$(echo "$out" | sed -n 's/.*top10=\([0-9]*\).*/\1/p')
+          [ -n "$t" ] && [ "$t" -ge 85 ] || { echo "Ciblage : top10=$t < 85, publication annulée"; exit 1; }
+
+      - name: Publier sur GitHub Pages
+        run: |
+          cp src/site/data/*.json src/site/data/*.txt pub/data/
+          cd src && python3 guides/pages_revues.py ../pub && cd ../pub
+          git config user.name "Atlas Journaux (mise à jour automatique)"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "Rien de nouveau"; exit 0; fi
+          git commit -m "Mise à jour automatique des données ($(date -u +%Y-%m-%d))"
+          git push
