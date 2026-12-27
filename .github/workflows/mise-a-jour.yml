@@ -1,6 +1,8 @@
 # Mise à jour automatique d'Atlas Journaux, sur les serveurs de GitHub (aucun ordinateur personnel nécessaire).
-# Chaque lundi : rafraîchit les données publiques (SJR, ABDC, OpenAlex, corpus du ciblage), rejoue le nettoyage
-# et les frais relevés, contrôle le résultat, puis republie le site GitHub Pages SEULEMENT si tous les contrôles passent.
+# Chaque lundi (≈10 min) : rafraîchit depuis OpenAlex les indicateurs de chaque revue (citations, indice h, articles par an,
+# accès ouvert), rejoue les corrections, le nettoyage et les frais relevés, contrôle le résultat, puis republie le site
+# GitHub Pages SEULEMENT si tous les contrôles passent. La reconstruction complète (classements, corpus du ciblage)
+# reste semestrielle : elle est trop longue (plus de 5 h) pour les serveurs gratuits de GitHub.
 # Code source lu sur la branche atlas-journaux du dépôt googGPT/louvre (lecture seule).
 name: Mise à jour automatique
 
@@ -19,7 +21,7 @@ concurrency:
 jobs:
   maj:
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 60
     steps:
       - name: Récupérer le site publié
         uses: actions/checkout@v4
@@ -47,9 +49,15 @@ jobs:
       - name: Garder une copie des données avant la mise à jour
         run: cp src/site/data/journaux.json "$RUNNER_TEMP/ancien.json"
 
-      - name: Mise à jour complète (update.sh, 1 à 2 h)
+      - name: Mise à jour légère (OpenAlex, corrections, nettoyage, frais)
         working-directory: src
-        run: bash update.sh
+        run: |
+          export AJ_BASE="$PWD"
+          python3 guides/maj_legere.py
+          python3 guides/appliquer_corrections.py
+          python3 guides/cache_openalex.py || echo "Cache OpenAlex non rafraîchi : l'ancien sert de secours"
+          python3 guides/nettoyage.py
+          python3 guides/fusion_frais_moments.py
 
       - name: Contrôles avant publication
         working-directory: src
@@ -73,7 +81,7 @@ jobs:
 
       - name: Publier sur GitHub Pages
         run: |
-          cp src/site/data/*.json src/site/data/*.txt pub/data/
+          cp src/site/data/journaux.json src/site/data/guides.json src/site/data/appels.json pub/data/
           cd src && python3 guides/pages_revues.py ../pub && cd ../pub
           git config user.name "Atlas Journaux (mise à jour automatique)"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
