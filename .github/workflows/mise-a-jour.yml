@@ -62,18 +62,9 @@ jobs:
       - name: Contrôles avant publication
         working-directory: src
         run: |
-          python3 - "$RUNNER_TEMP/ancien.json" site/data/journaux.json <<'PY'
-          # Refuse la publication si le nombre de revues bouge de plus de 3 %, si un classement change, ou si un NaN apparaît.
-          import json, sys
-          a = json.load(open(sys.argv[1]))["J"]; b_txt = open(sys.argv[2]).read(); b = json.loads(b_txt)["J"]
-          assert "NaN" not in b_txt, "NaN dans journaux.json"
-          assert abs(len(b) - len(a)) <= 0.03 * len(a), f"nombre de revues : {len(a)} -> {len(b)}"
-          for k in ("fn", "ajg", "abdc", "ft"):
-              na, nb = sum(1 for j in a if j.get(k)), sum(1 for j in b if j.get(k))
-              assert na == nb, f"classement {k} : {na} -> {nb} revues (nouvelle édition ? à vérifier à la main)"
-          print("Contrôles des données : OK,", len(a), "->", len(b), "revues")
-          PY
-          for f in site/data/guides.json site/data/appels.json site/data/corpus.json; do python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f"; done
+          # Refuse la publication si : NaN, nombre de revues modifié, titre ou note de classement modifiés, indicateur hors bornes,
+          # indicateurs perdus en masse, fiches ou appels illisibles. Le rapport « avant / après » s'affiche dans l'onglet Summary.
+          python3 validation/controle_donnees.py "$RUNNER_TEMP/ancien.json" site/data --hebdo
           out=$(node validation/rang_vraie_revue.js site/index.html site/data validation/test_100_articles_2026.json | tail -1)
           echo "$out"
           t=$(echo "$out" | sed -n 's/.*top10=\([0-9]*\).*/\1/p')
